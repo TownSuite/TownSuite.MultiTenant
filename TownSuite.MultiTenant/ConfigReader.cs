@@ -1,4 +1,7 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 
@@ -24,7 +27,9 @@ public abstract class ConfigReader : IConfigReader
     /// keyed by canonical unique id; AliasToUniqueId maps every alias (and each
     /// unique id, to itself) to its canonical unique id. Both are published
     /// together via a single reference swap so readers never see a mismatched or
-    /// half-built pair.
+    /// half-built pair. The fingerprint is computed here, from the same data, so
+    /// it is published in that swap too and can never describe a different load
+    /// than the one a reader is looking at.
     /// </summary>
     private sealed class Cache
     {
@@ -35,11 +40,13 @@ public abstract class ConfigReader : IConfigReader
             Connections = connections;
             AliasToUniqueId = aliasToUniqueId;
             AppSettings = appSettings;
+            Fingerprint = ComputeFingerprint(connections, appSettings);
         }
 
         public ConcurrentDictionary<string, IList<ConnectionStrings>> Connections { get; }
         public ConcurrentDictionary<string, string> AliasToUniqueId { get; }
         public ConcurrentDictionary<string, IReadOnlyDictionary<string, string>> AppSettings { get; }
+        public string Fingerprint { get; }
 
         public static Cache CreateEmpty() =>
             new(new(), new(StringComparer.InvariantCultureIgnoreCase),
@@ -65,6 +72,15 @@ public abstract class ConfigReader : IConfigReader
     /// partial or total failure that left the cache empty.
     /// </summary>
     public int LastLoadErrorCount => _lastLoadErrorCount;
+
+    /// <summary>
+    /// Opaque value identifying the tenant data currently loaded: every tenant id,
+    /// connection name, connection string and app setting. Two loads that produced
+    /// the same data give the same value however the source ordered it, and any
+    /// difference in that data gives a different one. Compare it for equality
+    /// after <see cref="Refresh"/> to learn whether anything changed.
+    /// </summary>
+    public string ContentFingerprint => _cache.Fingerprint;
 
     protected ConfigReader(IUniqueIdRetriever uniqueIdRetriever, Settings settings, ILogger logger)
     {
@@ -199,6 +215,80 @@ public abstract class ConfigReader : IConfigReader
     }
 
     /// <summary>
+    /// SHA-256 over a canonical rendering of the loaded data.
+    ///
+    /// Everything is sorted first. The dictionaries are concurrent and the sources
+    /// make no ordering promise (an HTTP endpoint answering from a database query
+    /// with no ORDER BY can return the same rows in a different order each time),
+    /// so hashing in enumeration order would report a change on loads that changed
+    /// nothing — and a host that rebuilds every tenant on a change would then do
+    /// so on every poll.
+    ///
+    /// Each field is written as a tag, its byte length, then its bytes, so values
+    /// cannot run together: tenant "ab" with connection "c" must not hash the same
+    /// as tenant "a" with connection "bc".
+    ///
+    /// The alias index is left out because it is derived from the connection
+    /// names, which are in.
+    /// </summary>
+    private static string ComputeFingerprint(
+        ConcurrentDictionary<string, IList<ConnectionStrings>> connections,
+        ConcurrentDictionary<string, IReadOnlyDictionary<string, string>> appSettings)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+        foreach (var tenant in connections.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            AppendField(hash, (byte)'T', tenant.Key);
+
+            foreach (var con in tenant.Value
+                         .OrderBy(c => c.Name, StringComparer.Ordinal)
+                         .ThenBy(c => c.ConnStr, StringComparer.Ordinal))
+            {
+                AppendField(hash, (byte)'N', con.Name);
+                AppendField(hash, (byte)'C', con.ConnStr);
+            }
+        }
+
+        // A separate pass with its own tag, not folded into the loop above: a
+        // tenant can have app settings and no connections, and the reverse.
+        foreach (var tenant in appSettings.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            AppendField(hash, (byte)'S', tenant.Key);
+
+            foreach (var setting in tenant.Value
+                         .OrderBy(p => p.Key, StringComparer.Ordinal)
+                         .ThenBy(p => p.Value, StringComparer.Ordinal))
+            {
+                AppendField(hash, (byte)'K', setting.Key);
+                AppendField(hash, (byte)'V', setting.Value);
+            }
+        }
+
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
+    private static void AppendField(IncrementalHash hash, byte tag, string? value)
+    {
+        // -1 keeps a null distinct from an empty string; a source that starts
+        // sending "" where it sent nothing is a change worth reporting.
+        Span<byte> header = stackalloc byte[5];
+        header[0] = tag;
+
+        if (value == null)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(header.Slice(1), -1);
+            hash.AppendData(header);
+            return;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(value);
+        BinaryPrimitives.WriteInt32LittleEndian(header.Slice(1), bytes.Length);
+        hash.AppendData(header);
+        hash.AppendData(bytes);
+    }
+
+    /// <summary>
     /// Builds the alias -> canonical unique id lookup from loaded connections.
     /// Every unique id maps to itself; every connection's tenant/alias prefix
     /// maps to the unique id it belongs to. Unique-id identities are added first
@@ -241,7 +331,8 @@ public abstract class ConfigReader : IConfigReader
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Clear the cache without reloading.
+    /// Clear the cache without reloading. <see cref="ContentFingerprint"/> goes
+    /// back to the value it has before any load.
     /// </summary>
     public void Clear()
     {

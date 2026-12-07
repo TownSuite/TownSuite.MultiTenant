@@ -50,5 +50,22 @@ public interface IConfigReader
     /// </summary>
     int LastLoadErrorCount { get; }
 
+    /// <summary>
+    /// Opaque value that identifies the tenant data currently loaded: tenant ids,
+    /// connection names, connection strings and app settings. It is the same for
+    /// the same data whatever order the source returned it in, and different when
+    /// any of it differs. Compare for equality only; the format is not a contract.
+    ///
+    /// This is how a host finds out that <see cref="Refresh"/> brought something
+    /// new. A reader has no other way to say so: <c>ToString()</c> is the type
+    /// name unless an implementation overrides it, and a host that compared that
+    /// between polls never saw a change.
+    ///
+    /// Before the first load, and after <see cref="Clear"/>, it is the fingerprint
+    /// of no data. A <see cref="Refresh"/> that throws leaves it unchanged, along
+    /// with the data.
+    /// </summary>
+    string ContentFingerprint { get; }
+
     void Clear();
 }
