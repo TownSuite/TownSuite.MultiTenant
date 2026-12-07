@@ -3,6 +3,30 @@
 All notable changes to **TownSuite.MultiTenant** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Breaking changes
+
+- **`IConfigReader` gained `ContentFingerprint`.** Readers derived from
+  `ConfigReader` (`HttpConfigReader`, `AppSettingsConfigReader`, and any custom
+  subclass) get it for free. A class that implements `IConfigReader` directly
+  must add it. It is a required member on purpose: a default would have to be a
+  constant, and a constant is the bug this property fixes.
+
+### Added
+
+- **`IConfigReader.ContentFingerprint`** — an opaque value identifying the tenant
+  data currently loaded (tenant ids, connection names, connection strings, app
+  settings). It is stable across reloads that return the same data in a
+  different order, and changes when any of it changes. Compare it after
+  `Refresh` to decide whether to rebuild per-tenant state.
+
+  Before this there was no way to ask a reader whether a refresh had brought
+  anything new. One host compared `reader.ToString()` between polls; that is the
+  type name, so it never differed, and the host picked up tenant changes only
+  when it was restarted. See "Reloading only when the tenant data changed" in
+  the README.
+
 ## 26.2.0
 
 A correctness, hardening, and decoupling release. **Contains breaking changes** —

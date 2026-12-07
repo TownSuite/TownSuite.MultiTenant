@@ -354,6 +354,41 @@ public class Worker : BackgroundService
 }
 ```
 
+### Reloading only when the tenant data changed
+
+`Refresh` reloads from the source every time it is called; it does not say
+whether anything came back different. `IConfigReader.ContentFingerprint` does.
+It is an opaque value covering every tenant id, connection name, connection
+string and app setting currently loaded. The same data gives the same value
+whatever order the source returned it in, and any difference gives a different
+one.
+
+A host that does expensive work per tenant (opening connections, building
+per-tenant caches) should poll, compare, and only then rebuild:
+
+```cs
+string? lastSeen = null;
+
+while (!stoppingToken.IsCancellationRequested)
+{
+    await _reader.Refresh(stoppingToken);
+
+    if (_reader.ContentFingerprint != lastSeen)
+    {
+        lastSeen = _reader.ContentFingerprint;
+        await RebuildTenants();   // tenants were added, removed or changed
+    }
+
+    await Task.Delay(TimeSpan.FromSeconds(60), stoppingToken);
+}
+```
+
+Do not compare `reader.ToString()` between polls. It is the type name, so it
+never changes, and a host that relies on it loads its tenants once at start and
+then ignores every change until it is restarted.
+
+A `Refresh` that throws leaves both the data and the fingerprint as they were.
+
 # Alternatives
 
 A few alternatives
