@@ -1,0 +1,134 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "dependencyDashboard": true,
+  "timezone": "America/Halifax",
+  "baseBranches": [
+    "main"
+  ],
+  "forkProcessing": "disabled",
+  "enabledManagers": [
+    "nuget",
+    "github-actions",
+    "bundler"
+  ],
+  "semanticCommits": "disabled",
+  "rebaseWhen": "conflicted",
+  "automerge": true,
+  "automergeType": "pr",
+  "platformAutomerge": true,
+  "labels": [
+    "dependencies",
+    "renovate"
+  ],
+  "prConcurrentLimit": 3,
+  "prHourlyLimit": 1,
+  "branchConcurrentLimit": 5,
+  "schedule": [
+    "* 18-21 * * 1"
+  ],
+  "automergeSchedule": [
+    "* 18-21 * * *"
+  ],
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "schedule": [
+      "* 18-21 * * *"
+    ],
+    "minimumReleaseAge": null,
+    "internalChecksFilter": "none",
+    "prCreation": "immediate",
+    "labels": [
+      "dependencies",
+      "security"
+    ],
+    "commitMessagePrefix": "security:",
+    "dependencyDashboardApproval": false
+  },
+  "ignorePaths": [
+    "**/bin/**",
+    "**/obj/**",
+    "**/node_modules/**"
+  ],
+  "packageRules": [
+    {
+      "description": "No unattended majors. Surface on the dependency dashboard for a human to approve.",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true,
+      "automerge": false,
+      "labels": [
+        "dependencies",
+        "renovate",
+        "major-update"
+      ]
+    },
+    {
+      "description": "Legacy packages.config projects are frozen; a PR build would not catch their breakage.",
+      "matchManagers": [
+        "nuget"
+      ],
+      "matchFileNames": [
+        "**/packages.config"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Projects target net10.0 (the library also net8.0): keep .NET platform packages on the 10.x line.",
+      "matchDatasources": [
+        "nuget"
+      ],
+      "matchPackageNames": [
+        "/^Microsoft\\.AspNetCore\\./",
+        "/^Microsoft\\.Extensions\\./",
+        "/^Microsoft\\.Bcl\\./",
+        "/^System\\./",
+        "!/^System\\.IdentityModel\\./"
+      ],
+      "allowedVersions": "<11.0.0"
+    },
+    {
+      "description": "Everything else NuGet, non-major: one grouped maintenance PR. Listed before the narrower groups because later packageRules override earlier ones.",
+      "matchManagers": [
+        "nuget"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "nuget non-major",
+      "groupSlug": "nuget-non-major"
+    },
+    {
+      "description": "GitHub Actions (pinned by digest): one grouped PR.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "github actions",
+      "groupSlug": "github-actions"
+    },
+    {
+      "description": "Jekyll docs site gems: one grouped PR.",
+      "matchManagers": [
+        "bundler"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "jekyll site gems",
+      "groupSlug": "jekyll-gems"
+    }
+  ]
+}
